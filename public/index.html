@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Fault-Tolerant Data Processing Demo</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 0; padding: 1.5rem; background: #0f172a; color: #e5e7eb; }
+      h1, h2 { margin-top: 0; }
+      .layout { display: grid; grid-template-columns: 1.1fr 1fr; gap: 1.5rem; align-items: flex-start; }
+      .card { background: #111827; border-radius: 0.75rem; padding: 1rem 1.25rem; box-shadow: 0 8px 24px rgba(0,0,0,0.35); border: 1px solid #1f2937; }
+      textarea { width: 100%; min-height: 140px; border-radius: 0.5rem; border: 1px solid #374151; background: #020617; color: #e5e7eb; padding: 0.75rem; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; resize: vertical; }
+      textarea:focus { outline: 2px solid #0891b2; outline-offset: 2px; border-color: transparent; }
+      button { background: linear-gradient(to right, #0ea5e9, #22c55e); color: #020617; border: none; border-radius: 999px; padding: 0.5rem 1.2rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; }
+      button.secondary { background: transparent; color: #9ca3af; border: 1px solid #374151; border-radius: 999px; }
+      button:disabled { opacity: 0.6; cursor: not-allowed; }
+      label { font-size: 0.85rem; color: #9ca3af; display: inline-flex; align-items: center; gap: 0.35rem; }
+      select, input[type="text"], input[type="datetime-local"] { background: #020617; color: #e5e7eb; border: 1px solid #374151; border-radius: 999px; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+      .row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 0.75rem; }
+      .pill { font-size: 0.75rem; border-radius: 999px; padding: 0.1rem 0.55rem; border: 1px solid #1f2937; background: #020617; color: #9ca3af; }
+      .message { margin-top: 0.75rem; font-size: 0.85rem; }
+      .message.ok { color: #4ade80; }
+      .message.error { color: #f97373; }
+      table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+      th, td { border-bottom: 1px solid #1f2937; padding: 0.35rem 0.4rem; text-align: left; }
+      th { color: #9ca3af; font-weight: 500; }
+      tbody tr:nth-child(even) { background-color: #020617; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; }
+      @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <h1>Fault-Tolerant Data Processing System</h1>
+    <p style="color:#9ca3af; max-width:720px; font-size:0.9rem;">
+      Submit unreliable events, simulate failures, and observe how the system normalizes data, prevents double-counting,
+      and exposes consistent aggregates.
+    </p>
+
+    <div class="layout">
+      <section class="card">
+        <h2>1. Submit Raw Event</h2>
+        <p style="font-size:0.85rem; color:#9ca3af;">Edit the JSON payload and send it to the ingestion API.</p>
+        <textarea id="event-input">{
+  "source": "client_A",
+  "payload": {
+    "metric": "orders",
+    "amount": "1200",
+    "timestamp": "2024/01/01"
+  }
+}</textarea>
+
+        <div class="row">
+          <label>
+            <input type="checkbox" id="simulate-checkbox" />
+            Simulate failure
+          </label>
+          <select id="simulate-mode">
+            <option value="after_commit">After DB commit (client sees 500 but data is stored)</option>
+            <option value="during_db">During DB write</option>
+            <option value="after_validation_before_db">After validation, before DB</option>
+            <option value="before_validation">Before validation</option>
+          </select>
+        </div>
+
+        <div class="row" style="margin-top:1rem;">
+          <button id="send-btn">
+            <span>Send event</span>
+          </button>
+          <button class="secondary" id="load-sample-btn">Load minimal sample</button>
+          <span class="pill">POST <code>/api/events</code></span>
+        </div>
+
+        <div id="submit-message" class="message"></div>
+      </section>
+
+      <section class="card">
+        <h2>2. Aggregated Results</h2>
+        <div style="font-size:0.8rem; color:#9ca3af; margin-bottom:0.6rem;">Filter aggregates by client and time range.</div>
+        <div class="row">
+          <label>Client ID <input type="text" id="filter-client" placeholder="e.g. client_A" /></label>
+        </div>
+        <div class="row">
+          <label>From <input type="datetime-local" id="filter-from" /></label>
+          <label>To <input type="datetime-local" id="filter-to" /></label>
+        </div>
+        <div class="row" style="margin-top:0.6rem;">
+          <button class="secondary" id="refresh-aggregates">Refresh aggregates</button>
+          <span class="pill">GET <code>/api/aggregates</code></span>
+        </div>
+        <div style="margin-top:0.75rem; max-height:260px; overflow:auto;">
+          <table id="aggregates-table">
+            <thead>
+              <tr><th>Client</th><th>Metric</th><th>Total amount</th><th>Count</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:1.5rem;">
+      <h2>3. Event Log</h2>
+      <div class="row">
+        <button class="secondary" id="refresh-events">Refresh events</button>
+        <span class="pill">GET <code>/api/events?status=processed</code></span>
+        <span class="pill">GET <code>/api/events?status=rejected</code></span>
+      </div>
+      <div class="row" style="margin-top:0.5rem;">
+        <span class="pill" id="stats-pill"></span>
+      </div>
+      <div style="display:grid; grid-template-columns:1.2fr 1fr; gap:1rem; margin-top:0.75rem; max-height:320px; overflow:auto;">
+        <div>
+          <h3 style="font-size:0.9rem; margin-bottom:0.25rem;">Processed events</h3>
+          <table id="processed-table">
+            <thead>
+              <tr><th>ID</th><th>Client</th><th>Metric</th><th>Amount</th><th>Timestamp</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div>
+          <h3 style="font-size:0.9rem; margin-bottom:0.25rem;">Rejected / failed events</h3>
+          <table id="rejected-table">
+            <thead>
+              <tr><th>ID</th><th>Error</th><th>Raw snippet</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <script src="./main.js" type="module"></script>
+  </body>
+  </html>
